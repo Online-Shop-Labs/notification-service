@@ -8,4 +8,8 @@
     <RootNamespace>CartNova.NotificationService</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
 </Project>
