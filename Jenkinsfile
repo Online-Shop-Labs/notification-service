@@ -9,16 +9,16 @@ pipeline {
     }
 
     environment {
-        AWS_REGION       = 'ap-south-2'
-        AWS_ACCOUNT_ID   = '687159378885'
-        ECR_REPOSITORY   = 'cartnova/notification-service'
-        ECR_REGISTRY     = '687159378885.dkr.ecr.ap-south-2.amazonaws.com'
-        IMAGE_URI        = '687159378885.dkr.ecr.ap-south-2.amazonaws.com/cartnova/notification-service'
-        K8S_NAMESPACE    = 'dev'
-        K8S_CLUSTER      = 'cartnova-k3s'
+        AWS_REGION = 'ap-south-2'
+        AWS_ACCOUNT_ID = '687159378885'
+        ECR_REPOSITORY = 'cartnova/notification-service'
+        ECR_REGISTRY = '687159378885.dkr.ecr.ap-south-2.amazonaws.com'
+        IMAGE_URI = '687159378885.dkr.ecr.ap-south-2.amazonaws.com/cartnova/notification-service'
+        K8S_NAMESPACE = 'dev'
+        K8S_CLUSTER = 'cartnova-k3s'
         SONAR_PROJECT_KEY = 'cartnova-notification-service'
-        HELM_REPO        = 'https://github.com/Online-Shop-Labs/helm-charts.git'
-        HELM_CHART       = 'notification-service'
+        HELM_REPO = 'https://github.com/Online-Shop-Labs/helm-charts.git'
+        HELM_CHART = 'notification-service'
     }
 
     stages {
@@ -28,13 +28,12 @@ pipeline {
 
                 sh '''
                     set -eu
-                    echo "Checking notification service source..."
                     test -f NotificationService.csproj
                     test -f Program.cs
                     test -f Dockerfile
                     test -f tests/NotificationService.Tests/NotificationService.Tests.csproj
                     test -f Jenkinsfile
-                    echo "Source structure verified."
+                    echo "Notification service source verified."
                 '''
             }
         }
@@ -51,14 +50,14 @@ pipeline {
                         sh '''
                             set -eu
 
-                            echo "Running .NET 8 build, tests and SonarQube analysis..."
-
                             docker run --rm \
                               --user "$(id -u):$(id -g)" \
                               -e HOME=/tmp/dotnet-home \
                               -e DOTNET_CLI_HOME=/tmp/dotnet-home \
+                              -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
                               -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
                               -e DOTNET_NOLOGO=1 \
+                              -e NUGET_PACKAGES=/tmp/nuget-packages \
                               -e SONAR_TOKEN="$SONAR_TOKEN" \
                               -e SONAR_HOST_URL="http://172.17.0.1:9000" \
                               -v "$WORKSPACE:/src" \
@@ -67,31 +66,53 @@ pipeline {
                               bash -lc '
                                 set -euo pipefail
 
-                                mkdir -p /tmp/dotnet-home /tmp/dotnet-tools
+                                # Create writable .NET directories BEFORE
+                                # the first dotnet command.
+                                mkdir -p \
+                                  /tmp/dotnet-home \
+                                  /tmp/dotnet-tools \
+                                  /tmp/nuget-packages
+
+                                chmod 700 /tmp/dotnet-home
+
+                                export HOME=/tmp/dotnet-home
+                                export DOTNET_CLI_HOME=/tmp/dotnet-home
+                                export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+                                export DOTNET_CLI_TELEMETRY_OPTOUT=1
+                                export DOTNET_NOLOGO=1
+                                export NUGET_PACKAGES=/tmp/nuget-packages
                                 export PATH="/tmp/dotnet-tools:$PATH"
 
+                                echo "Checking .NET SDK..."
                                 dotnet --info
 
+                                echo "Installing SonarScanner for .NET..."
                                 dotnet tool install \
                                   --tool-path /tmp/dotnet-tools \
                                   dotnet-sonarscanner
 
+                                echo "Starting SonarQube analysis..."
                                 dotnet sonarscanner begin \
                                   /k:"cartnova-notification-service" \
                                   /n:"CartNova Notification Service" \
                                   /d:sonar.host.url="$SONAR_HOST_URL" \
                                   /d:sonar.token="$SONAR_TOKEN"
 
+                                echo "Building application..."
                                 dotnet build NotificationService.csproj \
                                   --configuration Release
 
+                                echo "Running NUnit tests..."
                                 dotnet test \
                                   tests/NotificationService.Tests/NotificationService.Tests.csproj \
                                   --configuration Release \
                                   --logger "trx;LogFileName=notification-tests.trx"
 
+                                echo "Completing SonarQube analysis..."
                                 dotnet sonarscanner end \
                                   /d:sonar.token="$SONAR_TOKEN"
+
+                                echo "Build, tests and SonarQube analysis completed."
                               '
                         '''
                     }
@@ -111,12 +132,13 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    echo "Scanning notification service source..."
+
                     trivy fs \
                       --scanners vuln,secret,misconfig \
                       --exit-code 0 \
                       --no-progress \
                       .
+
                     echo "Filesystem scan completed. Findings are informational."
                 '''
             }
@@ -127,8 +149,6 @@ pipeline {
                 sh '''
                     set -eu
 
-                    echo "Building notification service Docker image..."
-
                     docker build \
                       --pull \
                       --tag "$IMAGE_URI:$BUILD_NUMBER" \
@@ -136,8 +156,6 @@ pipeline {
 
                     docker image inspect "$IMAGE_URI:$BUILD_NUMBER" \
                       --format 'Image ID: {{.Id}}'
-
-                    echo "Docker image build completed."
                 '''
             }
         }
@@ -146,8 +164,6 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
-                    echo "Scanning Docker image..."
 
                     trivy image \
                       --scanners vuln,secret,misconfig \
@@ -174,20 +190,16 @@ pipeline {
 
                         export AWS_DEFAULT_REGION="$AWS_REGION"
 
-                        echo "Verifying AWS identity..."
                         aws sts get-caller-identity
 
-                        echo "Authenticating with ECR..."
                         aws ecr get-login-password \
                           --region "$AWS_REGION" |
                           docker login \
                             --username AWS \
                             --password-stdin "$ECR_REGISTRY"
 
-                        echo "Pushing immutable image tag: $BUILD_NUMBER"
                         docker push "$IMAGE_URI:$BUILD_NUMBER"
 
-                        echo "Verifying pushed image..."
                         aws ecr describe-images \
                           --repository-name "$ECR_REPOSITORY" \
                           --image-ids imageTag="$BUILD_NUMBER" \
@@ -229,7 +241,6 @@ pipeline {
 
                         kubectl config use-context cartnova-dev
 
-                        echo "Checking namespace-scoped Kubernetes access..."
                         kubectl get pods --namespace="$K8S_NAMESPACE"
                     '''
                 }
@@ -286,17 +297,13 @@ pipeline {
                     rm -rf "$HELM_REPO_DIR"
                     git clone --depth 1 "$HELM_REPO" "$HELM_REPO_DIR"
 
-                    echo "Linting notification service Helm chart..."
                     helm lint "$HELM_REPO_DIR/$HELM_CHART"
 
-                    echo "Validating rendered Kubernetes manifests..."
                     helm template notification-service \
                       "$HELM_REPO_DIR/$HELM_CHART" \
                       --namespace "$K8S_NAMESPACE" \
                       --set image.repository="$IMAGE_URI" \
                       --set image.tag="$BUILD_NUMBER"
-
-                    echo "Deploying notification service..."
 
                     helm upgrade --install notification-service \
                       "$HELM_REPO_DIR/$HELM_CHART" \
@@ -305,8 +312,6 @@ pipeline {
                       --set image.tag="$BUILD_NUMBER" \
                       --wait \
                       --timeout 5m
-
-                    echo "Helm deployment completed."
                 '''
             }
         }
@@ -318,37 +323,26 @@ pipeline {
 
                     export KUBECONFIG="$WORKSPACE/.kubeconfig"
 
-                    echo "Waiting for notification service rollout..."
-
                     kubectl rollout status \
                       deployment/notification-service \
                       --namespace="$K8S_NAMESPACE" \
                       --timeout=180s
 
-                    echo
-                    echo "Deployment:"
                     kubectl get deployment notification-service \
                       --namespace="$K8S_NAMESPACE"
 
-                    echo
-                    echo "Pods:"
                     kubectl get pods \
                       --namespace="$K8S_NAMESPACE" \
                       -l app.kubernetes.io/name=notification-service \
                       -o wide
 
-                    echo
-                    echo "Service:"
                     kubectl get service notification-service \
                       --namespace="$K8S_NAMESPACE"
 
-                    echo
-                    echo "Ingress:"
                     kubectl get ingress notification-service \
                       --namespace="$K8S_NAMESPACE"
 
-                    echo
-                    echo "Notification Service deployment verified."
+                    echo "Notification service deployment verified."
                 '''
             }
         }
