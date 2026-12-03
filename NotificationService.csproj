@@ -1,0 +1,11 @@
+
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>CartNova.NotificationService</RootNamespace>
+  </PropertyGroup>
+
+</Project>
