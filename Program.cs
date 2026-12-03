@@ -1,10 +1,31 @@
 
+using System.Text.Json.Serialization;
 using CartNova.NotificationService;
+using CartNova.NotificationService.Services;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHostedService<Worker>();
 
-var host = builder.Build();
+builder.Services.AddSingleton<INotificationService, NotificationService>();
 
-host.Run();
+builder.Services
+    .AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter());
+    });
+
+var app = builder.Build();
+
+app.MapControllers();
+
+app.MapGet("/health", () => Results.Ok(new
+{
+    service = "notification-service",
+    status = "healthy",
+    timestamp = DateTime.UtcNow
+}));
+
+app.Run();
