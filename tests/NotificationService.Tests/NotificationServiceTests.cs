@@ -1,4 +1,3 @@
-```csharp
 using CartNova.NotificationService.Models;
 using CartNova.NotificationService.Services;
 using NUnit.Framework;
@@ -19,15 +18,7 @@ public class NotificationServiceTests
     [Test]
     public void CreateNotification_ShouldReturnPendingNotification()
     {
-        var request = new CreateNotificationRequest
-        {
-            CustomerId = "CARTNOVA-CUST-001",
-            Recipient = "customer@example.com",
-            Subject = "Order confirmation",
-            Message = "Your order has been confirmed.",
-            Channel = NotificationChannel.Email
-        };
-
+        var request = CreateRequest("CARTNOVA-CUST-001");
         var result = _service.CreateNotification(request);
 
         Assert.That(result.NotificationId, Is.Not.EqualTo(Guid.Empty));
@@ -39,11 +30,8 @@ public class NotificationServiceTests
     [Test]
     public void GetAllNotifications_ShouldReturnCreatedNotifications()
     {
-        var first = CreateRequest("CUST-001");
-        var second = CreateRequest("CUST-002");
-
-        _service.CreateNotification(first);
-        _service.CreateNotification(second);
+        _service.CreateNotification(CreateRequest("CUST-001"));
+        _service.CreateNotification(CreateRequest("CUST-002"));
 
         var result = _service.GetAllNotifications();
 
@@ -138,4 +126,3 @@ public class NotificationServiceTests
         };
     }
 }
-```
