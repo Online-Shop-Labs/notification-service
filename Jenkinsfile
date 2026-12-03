@@ -16,7 +16,6 @@ pipeline {
         IMAGE_URI = '687159378885.dkr.ecr.ap-south-2.amazonaws.com/cartnova/notification-service'
         K8S_NAMESPACE = 'dev'
         K8S_CLUSTER = 'cartnova-k3s'
-        SONAR_PROJECT_KEY = 'cartnova-notification-service'
         HELM_REPO = 'https://github.com/Online-Shop-Labs/helm-charts.git'
         HELM_CHART = 'notification-service'
     }
@@ -50,10 +49,16 @@ pipeline {
                         sh '''
                             set -eu
 
+                            HOST_UID="$(id -u)"
+                            HOST_GID="$(id -g)"
+
                             docker run --rm \
-                              --user "$(id -u):$(id -g)" \
-                              -e HOME=/tmp/dotnet-home \
-                              -e DOTNET_CLI_HOME=/tmp/dotnet-home \
+                              --user 0:0 \
+                              -e HOST_UID="$HOST_UID" \
+                              -e HOST_GID="$HOST_GID" \
+                              -e HOME=/root \
+                              -e DOTNET_CLI_HOME=/root/.dotnet \
+                              -e XDG_RUNTIME_DIR=/tmp/dotnet-runtime \
                               -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
                               -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
                               -e DOTNET_NOLOGO=1 \
@@ -66,17 +71,21 @@ pipeline {
                               bash -lc '
                                 set -euo pipefail
 
-                                # Create writable .NET directories BEFORE
-                                # the first dotnet command.
+                                # Restore Jenkins ownership even if a command fails.
+                                trap "chown -R $HOST_UID:$HOST_GID /src" EXIT
+
                                 mkdir -p \
-                                  /tmp/dotnet-home \
+                                  /tmp/dotnet-runtime \
                                   /tmp/dotnet-tools \
-                                  /tmp/nuget-packages
+                                  /tmp/nuget-packages \
+                                  /root/.dotnet
 
-                                chmod 700 /tmp/dotnet-home
+                                chmod 700 /tmp/dotnet-runtime
+                                chmod 700 /root/.dotnet
 
-                                export HOME=/tmp/dotnet-home
-                                export DOTNET_CLI_HOME=/tmp/dotnet-home
+                                export HOME=/root
+                                export DOTNET_CLI_HOME=/root/.dotnet
+                                export XDG_RUNTIME_DIR=/tmp/dotnet-runtime
                                 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
                                 export DOTNET_CLI_TELEMETRY_OPTOUT=1
                                 export DOTNET_NOLOGO=1
@@ -132,13 +141,11 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
                     trivy fs \
                       --scanners vuln,secret,misconfig \
                       --exit-code 0 \
                       --no-progress \
                       .
-
                     echo "Filesystem scan completed. Findings are informational."
                 '''
             }
@@ -148,7 +155,6 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
                     docker build \
                       --pull \
                       --tag "$IMAGE_URI:$BUILD_NUMBER" \
@@ -164,13 +170,11 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
                     trivy image \
                       --scanners vuln,secret,misconfig \
                       --exit-code 0 \
                       --no-progress \
                       "$IMAGE_URI:$BUILD_NUMBER"
-
                     echo "Image scan completed. Findings are informational."
                 '''
             }
@@ -187,7 +191,6 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
                         export AWS_DEFAULT_REGION="$AWS_REGION"
 
                         aws sts get-caller-identity
@@ -221,7 +224,6 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
                         export KUBECONFIG="$WORKSPACE/.kubeconfig"
 
                         test -f /etc/jenkins/kubernetes/server-ca.crt
@@ -240,7 +242,6 @@ pipeline {
                           --namespace="$K8S_NAMESPACE"
 
                         kubectl config use-context cartnova-dev
-
                         kubectl get pods --namespace="$K8S_NAMESPACE"
                     '''
                 }
@@ -262,7 +263,6 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
                         export AWS_DEFAULT_REGION="$AWS_REGION"
                         export KUBECONFIG="$WORKSPACE/.kubeconfig"
 
@@ -278,7 +278,6 @@ pipeline {
                           kubectl apply -f -
 
                         unset ECR_PASSWORD
-
                         echo "ECR image pull secret is ready."
                     '''
                 }
@@ -289,7 +288,6 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
                     export KUBECONFIG="$WORKSPACE/.kubeconfig"
 
                     HELM_REPO_DIR="$WORKSPACE/helm-charts"
@@ -320,7 +318,6 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-
                     export KUBECONFIG="$WORKSPACE/.kubeconfig"
 
                     kubectl rollout status \
@@ -352,11 +349,8 @@ pipeline {
         always {
             sh '''
                 set +e
-
                 rm -f "$WORKSPACE/.kubeconfig"
-
                 docker image rm "$IMAGE_URI:$BUILD_NUMBER" >/dev/null 2>&1
-
                 echo "Pipeline cleanup completed."
             '''
         }
