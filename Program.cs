@@ -1,3 +1,4 @@
+
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -7,13 +8,13 @@ using CartNova.NotificationService.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register background worker.
+// Register the background worker.
 builder.Services.AddHostedService<Worker>();
 
-// Register notification service.
+// Register notification business logic.
 builder.Services.AddSingleton<INotificationService, NotificationService>();
 
-// Register API controllers and JSON enum serialization.
+// Register API controllers and serialize enums as strings.
 builder.Services
     .AddControllers()
     .AddJsonOptions(options =>
@@ -25,18 +26,16 @@ builder.Services
 
 var app = builder.Build();
 
-// Map API controllers.
 app.MapControllers();
 
-// Health endpoint for Docker and Kubernetes probes.
+// Application health endpoint.
 app.MapGet("/health", () =>
-{
-    return Results.Ok(new
+    Results.Ok(new
     {
         service = "notification-service",
         status = "healthy",
         timestamp = DateTime.UtcNow
-    });
-});
+    })
+);
 
 app.Run();
